@@ -85,8 +85,30 @@ out = pd.concat([surveyed, extra[["adm1_name", "pslm_name", "in_pslm", "geometry
                 ignore_index=True)
 out = gpd.GeoDataFrame(out, geometry="geometry", crs=cod.crs)
 
+# ---- Gilgit-Baltistan and Azad Jammu and Kashmir: outside PSLM 2019-20 ----
+# Added as one gray unit each (in_pslm = 0) so the map shows Pakistan's
+# familiar outline; no district lines inside them, and no other areas added.
+regions = {"Gilgit Baltistan": "Gilgit-Baltistan", "Azad Kashmir": "Azad Jammu and Kashmir"}
+reg = gpd.read_file(SRC, layer="pak_admin3")
+reg = reg[reg["adm1_name"].isin(regions)].dissolve(by="adm1_name", as_index=False)
+reg = reg[["adm1_name", "geometry"]].to_crs(cod.crs)
+# In the source file their borders with KP and Punjab do not share vertices
+# exactly (overlaps under 0.001 km2): snap to the neighbors, then trim.
+rest = shapely.union_all(out.geometry.values)
+fixed = []
+for g in reg.geometry:                      # one after the other, so the second
+    g = shapely.snap(g, rest, 1e-4).difference(rest)   # also fits the first
+    fixed.append(g)
+    rest = shapely.union(rest, g)
+reg["geometry"] = fixed
+reg["pslm_name"] = reg["adm1_name"].map(regions)
+reg["in_pslm"] = 0
+out = gpd.GeoDataFrame(pd.concat([out, reg], ignore_index=True), geometry="geometry", crs=cod.crs)
+
 out["district"] = out["pslm_name"].str.title()
-out["province"] = out["adm1_name"]
+out["province"] = out["adm1_name"].replace(regions)
+is_reg = out["adm1_name"].isin(regions)
+out.loc[is_reg, "district"] = out.loc[is_reg, "pslm_name"]
 out["pslm_prov"] = (out["dist_code"] // 100).astype("Int64")
 out["area_km2"] = (out.to_crs("EPSG:8857").area / 1e6).round(0)
 
